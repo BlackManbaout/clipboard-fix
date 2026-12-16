@@ -44,7 +44,11 @@ VK_C = 0x43
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 1
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    # PyInstaller 打包后：以 exe 所在目录作为工作目录，日志/PID 落这里
+    BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "fix.log")
 PID_PATH = os.path.join(BASE_DIR, "hotkey.pid")
 
@@ -125,23 +129,23 @@ def clipboard_holder() -> tuple[str, int]:
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(owner, ctypes.byref(pid))
         return _pid_name(pid.value), pid.value
-    return "无明确持有者（可能是 OLE 数据源）", 0
+    return "No clear owner (possibly an OLE data source)", 0
 
 
 def release_holder(holder: str, pid: int) -> str:
     """结束占用剪贴板的进程（仅针对 eNSP / VirtualBox 白名单），返回处理说明"""
     if not pid:
-        return "无明确进程可释放"
+        return "No process to release"
     low = holder.lower()
     if not ("ensp" in low or "vbox" in low or "virtualbox" in low):
-        return f"占用者 {holder} 不是 eNSP/VBox，未自动结束（避免误杀其他程序）"
+        return f"{holder} is not eNSP/VBox; left running (to avoid killing other apps)"
     h = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
     if not h:
-        return f"无法打开进程 {holder} (PID {pid})，权限不足或受保护"
+        return f"Cannot open {holder} (PID {pid}); insufficient rights or protected"
     ok = kernel32.TerminateProcess(h, 0)
     kernel32.CloseHandle(h)
     time.sleep(0.4)
-    return f"已结束占用进程 {holder} (PID {pid})" if ok else f"结束进程 {holder} 失败"
+    return f"Terminated holder {holder} (PID {pid})" if ok else f"Failed to terminate {holder}"
 
 
 def peek_formats() -> list[tuple[int, str]]:
@@ -203,9 +207,9 @@ def reset_clipboard(placeholder: str = " ", allow_kill: bool = False) -> tuple[b
     com_initialized = _succeeded(hr_init) and hr_init == 0
     if _succeeded(hr_init):
         hr = ole32.OleFlushClipboard()
-        notes.append("OLE 延迟渲染已刷新" if _succeeded(hr) else f"OLE 刷新返回 0x{hr & 0xFFFFFFFF:08X}")
+        notes.append("OLE delayed render flushed" if _succeeded(hr) else f"OLE flush returned 0x{hr & 0xFFFFFFFF:08X}")
     else:
-        notes.append("COM 初始化跳过")
+        notes.append("COM init skipped")
 
     # 2) 尝试打开剪贴板，短暂重试等待持有者自行释放
     def try_open(retries: int = 12) -> bool:
@@ -220,26 +224,26 @@ def reset_clipboard(placeholder: str = " ", allow_kill: bool = False) -> tuple[b
     # 3) 抢不到：仅在显式 --kill 时结束白名单内的 eNSP/VBox 进程，再重试一次
     if not opened:
         holder, pid = clipboard_holder()
-        notes.append(f"检测到占用者 {holder}")
+        notes.append(f"Holder detected: {holder}")
         if allow_kill:
             notes.append(release_holder(holder, pid))
             opened = try_open()
         else:
-            notes.append("未启用 --kill，不会结束占用进程；保存好 eNSP 配置后可手动关闭，或带 --kill 重试")
+            notes.append("--kill not set; holder left running. Save eNSP work, close it manually, or retry with --kill")
 
     if com_initialized:
         ole32.OleUninitialize()
 
     if not opened:
         holder, _ = clipboard_holder()
-        return False, "；".join(notes + [f"仍无法取得剪贴板所有权（{holder}）"])
+        return False, "; ".join(notes + [f"Still cannot acquire clipboard ({holder})"])
 
     # 4) 清空所有格式并写入干净文本，重建健康状态
     try:
         user32.EmptyClipboard()
         ok = _set_unicode_text(placeholder)
-        notes.append("剪贴板已清空并重置" if ok else "已清空，但写入文本失败")
-        return ok, "；".join(notes)
+        notes.append("Clipboard cleared and reset" if ok else "Cleared, but text write failed")
+        return ok, "; ".join(notes)
     finally:
         user32.CloseClipboard()
 
@@ -259,13 +263,13 @@ def run_once(allow_kill: bool, placeholder: str) -> int:
     ok, detail = reset_clipboard(placeholder, allow_kill=allow_kill)
     after = peek_formats()
     print("=" * 56)
-    print("剪贴板修复工具")
+    print("Clipboard Fix")
     print("=" * 56)
-    print(f"修复前持有者：{holder}")
-    print(f"修复前格式数：{len(before)}  ->  {[n for _, n in before]}")
-    print(f"结果：{'成功' if ok else '失败'}")
-    print(f"说明：{detail}")
-    print(f"修复后格式数：{len(after)}  ->  {[n for _, n in after]}")
+    print(f"Holder before: {holder}")
+    print(f"Formats before ({len(before)}): {[n for _, n in before]}")
+    print(f"Result: {'OK' if ok else 'FAILED'}")
+    print(f"Detail: {detail}")
+    print(f"Formats after ({len(after)}): {[n for _, n in after]}")
     print("=" * 56)
     log(f"[once] holder={holder} ok={ok} kill={allow_kill} detail={detail}")
     return 0 if ok else 1
@@ -275,8 +279,8 @@ def run_peek() -> int:
     holder, _ = clipboard_holder()
     fmts = peek_formats()
     print("=" * 56)
-    print(f"当前持有者：{holder}")
-    print(f"格式数：{len(fmts)}")
+    print(f"Holder: {holder}")
+    print(f"Formats: {len(fmts)}")
     for fmt, name in fmts:
         print(f"  - {name} ({fmt})")
     print("=" * 56)
@@ -294,8 +298,8 @@ def _notify(ok: bool) -> None:
 
 def run_daemon(allow_kill: bool, placeholder: str) -> int:
     if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_C):
-        print("热键注册失败：Ctrl+Alt+C 可能已被其他程序占用。")
-        log("[daemon] 热键注册失败")
+        print("Failed to register hotkey: Ctrl+Alt+C may be in use by another app.")
+        log("[daemon] hotkey register failed")
         return 1
 
     try:
@@ -304,8 +308,8 @@ def run_daemon(allow_kill: bool, placeholder: str) -> int:
     except OSError:
         pass
 
-    log(f"[daemon] 已启动，热键 Ctrl+Alt+C，kill={allow_kill}")
-    print("守护进程已启动：按 Ctrl+Alt+C 修复剪贴板。停止请运行 stop_daemon.bat")
+    log(f"[daemon] started, hotkey Ctrl+Alt+C, kill={allow_kill}")
+    print("Daemon running. Press Ctrl+Alt+C to fix clipboard. Run stop_daemon.bat to quit.")
 
     # 注意：启动守护时不主动清空剪贴板，仅在用户按热键时修复。
 

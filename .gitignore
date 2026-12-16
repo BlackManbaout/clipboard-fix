@@ -6,5 +6,13 @@ hotkey.pid
 __pycache__/
 *.pyc
 
+# PyInstaller 打包产物与临时目录
+dist/
+build_tmp/
+build_release/
+release_test/
+*.exe
+*.zip
+
 # 本地原始备份，不入库
 _orig_backup/

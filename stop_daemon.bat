@@ -1,5 +1,4 @@
-﻿@echo off
-chcp 65001 >nul
+@echo off
 title Stop Clipboard Fix Daemon
 set "PIDFILE=%~dp0hotkey.pid"
 if not exist "%PIDFILE%" (
