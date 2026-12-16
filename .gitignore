@@ -1,0 +1,10 @@
+# 运行产物
+fix.log
+hotkey.pid
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本地原始备份，不入库
+_orig_backup/
